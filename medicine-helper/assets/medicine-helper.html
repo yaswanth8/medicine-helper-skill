@@ -1,0 +1,420 @@
+<title>Medicine Helper</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+/* Layout: one calm column, large text. Alerts, today's pills by time of day with big Taken buttons, as-needed,
+   next doctor visit with questions, all medicines with refill info, add a medicine, print view (one-page list). */
+:root {
+  --bg: #f7f5f0; --surface: #ffffff; --fg: #161514; --muted: #4f4b45; --line: #d9d4c9;
+  --accent: #1d5fa8; --accent-soft: #e3edf8; --ok: #1d6b3f; --ok-soft: #e1f2e7;
+  --warn: #8a4b00; --warn-soft: #fcefd9; --bad: #a3231a; --bad-soft: #fde6e3;
+  --font: "Atkinson Hyperlegible", Verdana, Arial, sans-serif; --size: 20px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121314; --surface: #1c1e20; --fg: #f1efea; --muted: #c2bdb4; --line: #393c40;
+  --accent: #8cc0ff; --accent-soft: #19304a; --ok: #86dca7; --ok-soft: #173323;
+  --warn: #f5bd6b; --warn-soft: #3b2a10; --bad: #ff9c90; --bad-soft: #3d1a16; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121314; --surface: #1c1e20; --fg: #f1efea; --muted: #c2bdb4; --line: #393c40;
+  --accent: #8cc0ff; --accent-soft: #19304a; --ok: #86dca7; --ok-soft: #173323;
+  --warn: #f5bd6b; --warn-soft: #3b2a10; --bad: #ff9c90; --bad-soft: #3d1a16; color-scheme: dark }
+:root.bigger { --size: 24px }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html { font-size: var(--size) }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); line-height: 1.45; margin: 0;
+  padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); padding-block: 20px 60px }
+main { max-width: 720px; margin: 0 auto; display: grid; gap: 26px }
+h1 { font-size: 1.6rem; margin: 0; line-height: 1.2 }
+h2 { font-size: 1.15rem; margin: 0 0 10px }
+.sub { color: var(--muted); margin: 4px 0 0; font-size: 0.9rem }
+.top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap }
+.note { padding: 12px 16px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--line) }
+.alert { padding: 14px 16px; border-radius: 12px; border: 2px solid var(--warn); background: var(--warn-soft); display: grid; gap: 6px }
+.alert.bad { border-color: var(--bad); background: var(--bad-soft) }
+.alert.info { border-color: var(--accent); background: var(--accent-soft) }
+.alert b { font-size: 1.05rem }
+.slot { display: grid; gap: 10px }
+.slot h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 }
+.slot h2 small { font-weight: 400; color: var(--muted); font-size: 0.85rem }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px;
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center }
+.card.done { background: var(--ok-soft); border-color: var(--ok) }
+.name { font-weight: 700; font-size: 1.15rem; overflow-wrap: anywhere }
+.meta { color: var(--muted); font-size: 0.88rem }
+button { font: inherit; border-radius: 10px; border: 2px solid var(--line); background: var(--surface); color: var(--fg);
+  padding: 10px 16px; cursor: pointer; min-height: 52px; font-weight: 700 }
+button.take { background: var(--accent); border-color: var(--accent); color: var(--surface); min-width: 130px }
+button.taken { background: transparent; border-color: var(--ok); color: var(--ok); min-width: 130px }
+button.small { min-height: 40px; padding: 6px 12px; font-size: 0.85rem; font-weight: 400 }
+button.link { border: 0; background: none; color: var(--accent); text-decoration: underline; min-height: 0; padding: 4px; font-weight: 400; font-size: 0.85rem }
+button:disabled { opacity: 0.5; cursor: default }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+a { color: var(--accent) }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: grid; gap: 12px }
+.qs { margin: 0; padding-left: 1.4em; display: grid; gap: 8px }
+.qs li { padding-right: 4px }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+input, select { font: inherit; font-size: 1rem; border: 2px solid var(--line); background: var(--bg); color: var(--fg);
+  border-radius: 10px; padding: 8px 12px; min-height: 52px; width: 100%; min-width: 0 }
+label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.times { display: flex; gap: 8px; flex-wrap: wrap }
+.times label { display: flex; align-items: center; gap: 8px; border: 2px solid var(--line); border-radius: 10px; padding: 8px 12px;
+  color: var(--fg); font-size: 0.95rem; min-height: 52px }
+.times input { width: 26px; height: 26px; min-height: 0 }
+.list { display: grid; gap: 10px }
+.bar { grid-column: 1 / -1; height: 10px; border-radius: 99px; background: var(--line); overflow: hidden }
+.bar i { display: block; height: 100%; background: var(--ok) } .bar.warn i { background: var(--warn) } .bar.bad i { background: var(--bad) }
+.empty { border: 2px dashed var(--line); border-radius: 14px; padding: 22px; text-align: center; color: var(--muted) }
+.summary { white-space: pre-wrap; font-size: 0.95rem }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  background: var(--fg); color: var(--bg); padding: 12px 18px; border-radius: 12px; font-size: 1rem }
+#print { display: none }
+@media (max-width: 560px) { .card { grid-template-columns: 1fr } .grid2 { grid-template-columns: 1fr } button.take, button.taken { width: 100% } }
+@media print {
+  @page { margin: 0.5in } html { font-size: 14pt } body { background: #fff; color: #000; padding: 0 }
+  main { display: none } #print { display: block; font-family: Arial, sans-serif }
+  #print h1 { font-size: 20pt } #print h3 { font-size: 14pt; border-bottom: 2px solid #000; margin: 14pt 0 4pt }
+  #print table { width: 100%; border-collapse: collapse; font-size: 12pt } #print th, #print td { border: 1px solid #000; padding: 4pt 6pt; text-align: left; vertical-align: top }
+  #print th { background: #eee } #print .q { border-bottom: 1px solid #999; height: 18pt } }
+</style>
+
+<main>
+  <header class="top">
+    <div>
+      <h1 id="title">My Medicines</h1>
+      <p class="sub" id="today"></p>
+    </div>
+    <div class="row">
+      <button class="small" id="bigger" aria-pressed="false">Bigger text</button>
+      <button class="small" id="print-btn">Print my list</button>
+    </div>
+  </header>
+
+  <div class="note" id="status" hidden></div>
+  <div id="alerts" style="display:grid;gap:10px" aria-live="polite"></div>
+
+  <section aria-labelledby="h-today" style="display:grid;gap:18px">
+    <h2 id="h-today" style="margin:0">Today</h2>
+    <div id="slots" style="display:grid;gap:20px"></div>
+  </section>
+
+  <section id="prn-sec" hidden>
+    <h2>Only when needed</h2>
+    <div class="list" id="prn"></div>
+  </section>
+
+  <section aria-labelledby="h-visit">
+    <h2 id="h-visit">Next doctor visit</h2>
+    <div id="visit"></div>
+  </section>
+
+  <section id="last-sec" hidden>
+    <h2>What the doctor said last time</h2>
+    <div class="panel" id="last"></div>
+  </section>
+
+  <section aria-labelledby="h-all">
+    <h2 id="h-all">All my medicines</h2>
+    <div class="list" id="all"></div>
+  </section>
+
+  <section id="add-sec">
+    <h2>Add a medicine</h2>
+    <form class="panel" id="add">
+      <label>Name (as on the bottle)<input id="a-name" required maxlength="60" autocomplete="off"></label>
+      <div class="grid2">
+        <label>Strength<input id="a-str" maxlength="30" placeholder="500 mg"></label>
+        <label>How much<input id="a-dose" maxlength="30" placeholder="1 tablet"></label>
+      </div>
+      <div class="times" role="group" aria-label="When">
+        <label><input type="checkbox" value="morning">Morning</label>
+        <label><input type="checkbox" value="midday">Midday</label>
+        <label><input type="checkbox" value="evening">Evening</label>
+        <label><input type="checkbox" value="bedtime">Bedtime</label>
+        <label><input type="checkbox" value="prn" id="a-prn">Only when needed</label>
+      </div>
+      <label>What it's for<input id="a-for" maxlength="60" placeholder="blood pressure"></label>
+      <p class="sub" style="margin:0">Copy it exactly from the label. Never change a dose without your doctor.</p>
+      <button class="take" id="a-btn" type="submit">Add medicine</button>
+    </form>
+  </section>
+  <p class="sub" id="contacts"></p>
+</main>
+<div id="print"></div>
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const SLOTS = [['morning', 'Morning', '08:00'], ['midday', 'Midday', '13:00'], ['evening', 'Evening', '18:00'], ['bedtime', 'Bedtime', '21:00']];
+  const ALIAS = { am: 'morning', breakfast: 'morning', noon: 'midday', lunch: 'midday', afternoon: 'midday', pm: 'evening', dinner: 'evening', supper: 'evening', night: 'bedtime', bed: 'bedtime' };
+  let db = null, canWrite = true, meds = [], visits = [], profile = {}, taken = {}, takenDoc = '', openRefill = null;
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parse = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null };
+  const today = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()) };
+  const days = (a, b) => Math.round((b - a) / 864e5);
+  const long = (d) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  const short = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const nice = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return `${(h % 12) || 12}${m ? ':' + pad(m) : ''} ${h < 12 ? 'AM' : 'PM'}` };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e };
+  const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '')); return isFinite(n) ? n : null };
+  const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'med';
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600) }
+  function status(msg) { $('status').textContent = msg; $('status').hidden = !msg }
+
+  function slotOf(t) {
+    let s = String(t || '').trim().toLowerCase(); s = ALIAS[s] || s;
+    const hit = SLOTS.find(x => x[0] === s); if (hit) return [hit[0], hit[2]];
+    const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(s); if (!m) return null;
+    let h = +m[1]; const mi = +(m[2] || 0);
+    if (m[3] === 'pm' && h < 12) h += 12; if (m[3] === 'am' && h === 12) h = 0; if (h > 23 || mi > 59) return null;
+    return [h < 11 ? 'morning' : h < 16 ? 'midday' : h < 20 ? 'evening' : 'bedtime', `${pad(h)}:${pad(mi)}`];
+  }
+  const active = () => meds.filter(m => (m.status || 'active') === 'active');
+  function perDay(m) {
+    if (m.asNeeded) return null; if (num(m.perDay)) return num(m.perDay);
+    const n = (m.times || []).filter(slotOf).length; if (!n) return null;
+    const e = String(m.every || 'daily').toLowerCase();
+    return n * (num(m.units) || 1) / (e === 'weekly' ? 7 : e === 'every other day' ? 2 : 1);
+  }
+  const noRefills = (m) => m.refillsLeft != null && num(m.refillsLeft) !== null && num(m.refillsLeft) <= 0;
+  function supply(m) {
+    const s = m.supply || {}, on = num(s.onHand), c = parse(s.countedOn), pd = perDay(m), t = today();
+    if (on == null || !c || !pd) return null;
+    const left = Math.max(on - pd * Math.max(days(c, t), 0), 0), d = Math.floor(left / pd);
+    const lead = (num(m.refillDays) ?? 7) + (noRefills(m) ? 7 : 0);
+    const out = new Date(t); out.setDate(out.getDate() + d);
+    return { left, daysLeft: d, out, state: d <= 0 ? 'out' : d <= lead ? 'now' : 'ok', lead };
+  }
+  const contact = (c) => !c ? '' : typeof c === 'string' ? c : [c.name, c.kind].filter(Boolean).join(', ') + (c.phone ? ' · ' + c.phone : '');
+  function phoneLink(c) {
+    if (!c || !c.phone) return null;
+    const a = el('a', null, `${c.name ? 'Call ' + c.name : 'Call'}: ${c.phone}`); a.href = 'tel:' + String(c.phone).replace(/[^0-9+]/g, ''); return a;
+  }
+
+  function render() {
+    const t = today();
+    $('title').textContent = profile.name ? `${profile.name}'s Medicines` : 'My Medicines';
+    $('today').textContent = 'Today is ' + long(t);
+    renderAlerts(t); renderSlots(t); renderPrn(); renderVisit(t); renderAll(); renderContacts(); renderPrint(t);
+    $('add-sec').hidden = !canWrite || !db;
+  }
+
+  function renderAlerts(t) {
+    const box = $('alerts'); box.replaceChildren();
+    const pharm = profile.pharmacy || {};
+    for (const m of active()) {
+      const s = supply(m); if (!s || s.state === 'ok') continue;
+      const a = el('div', 'alert' + (s.state === 'out' ? ' bad' : ''));
+      a.append(el('b', null, s.state === 'out' ? `${m.name} has run out.` : `${m.name}: about ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'} left.`));
+      if (noRefills(m)) {
+        a.append(el('span', null, 'No refills left. Call the doctor’s office for a new prescription.'));
+        const d = (profile.doctors || [])[0]; const l = phoneLink(d); if (l) a.append(l);
+      } else {
+        a.append(el('span', null, `Call ${pharm.name || 'the pharmacy'} for a refill.`));
+        const l = phoneLink(pharm); if (l) a.append(l);
+      }
+      box.append(a);
+    }
+    for (const v of visits) {
+      const d = parse(v.date);
+      if (d && (v.status || 'upcoming') === 'upcoming' && d < t) {
+        const a = el('div', 'alert info'); a.append(el('b', null, `How did the visit with ${v.doctor || 'the doctor'} go?`),
+          el('span', null, 'Tell Claude what the doctor said, or send a photo of the visit paper. It will write a short summary.'));
+        box.append(a);
+      }
+    }
+  }
+
+  function renderSlots(t) {
+    const box = $('slots'); box.replaceChildren();
+    const wd = t.toLocaleDateString('en-US', { weekday: 'short' }).toLowerCase();
+    const by = {}; SLOTS.forEach(s => by[s[0]] = []);
+    for (const m of active()) {
+      if (m.asNeeded) continue;
+      if (String(m.every || '').toLowerCase() === 'weekly' && m.weekday && String(m.weekday).slice(0, 3).toLowerCase() !== wd) continue;
+      for (const time of m.times || []) { const s = slotOf(time); if (s) by[s[0]].push({ m, time: s[1] }) }
+    }
+    let any = false;
+    for (const [key, label] of SLOTS) {
+      const list = by[key].sort((a, b) => a.time.localeCompare(b.time) || String(a.m.name).localeCompare(String(b.m.name)));
+      if (!list.length) continue; any = true;
+      const sec = el('div', 'slot'); const h = el('h2', null, label);
+      const done = list.filter(x => taken[`${x.m.id}@${x.time}`]).length;
+      h.append(el('small', null, done === list.length ? 'All taken' : `${done} of ${list.length} taken`)); sec.append(h);
+      for (const { m, time } of list) {
+        const k = `${m.id}@${time}`, at = taken[k];
+        const c = el('div', 'card' + (at ? ' done' : ''));
+        const who = el('div'); who.append(el('div', 'name', m.name));
+        const bits = [m.strength, m.dose].filter(Boolean).join(', ');
+        const meta = [bits, nice(time), m.withFood === true ? 'with food' : m.withFood === false ? 'empty stomach' : '', m.purpose ? 'for ' + m.purpose : ''].filter(Boolean).join(' · ');
+        who.append(el('div', 'meta', meta));
+        const b = el('button', at ? 'taken' : 'take', at ? `✓ Taken ${nice(at)}` : 'Taken');
+        b.setAttribute('aria-label', at ? `${m.name} taken at ${nice(at)}. Tap to undo.` : `Mark ${m.name} taken`);
+        b.disabled = !db || !canWrite; b.onclick = () => tick(k, !at);
+        c.append(who, b); sec.append(c);
+      }
+      box.append(sec);
+    }
+    if (!any) box.append(el('div', 'empty', meds.length ? 'No medicines on a schedule for today.' : 'No medicines yet. Tell Claude your medicines, or send a photo of each bottle.'));
+  }
+
+  function renderPrn() {
+    const list = active().filter(m => m.asNeeded); $('prn-sec').hidden = !list.length;
+    $('prn').replaceChildren(...list.map(m => { const c = el('div', 'card'); const w = el('div'); w.append(el('div', 'name', m.name), el('div', 'meta', [m.strength, m.dose, m.purpose ? 'for ' + m.purpose : ''].filter(Boolean).join(' · '))); c.append(w); return c }));
+  }
+
+  function renderVisit(t) {
+    const box = $('visit'); box.replaceChildren();
+    const next = visits.filter(v => (v.status || 'upcoming') === 'upcoming' && parse(v.date) && parse(v.date) >= t).sort((a, b) => a.date.localeCompare(b.date))[0];
+    const last = visits.filter(v => v.status === 'done' && v.summary).sort((a, b) => b.date.localeCompare(a.date))[0];
+    $('last-sec').hidden = !last;
+    if (last) { $('last').replaceChildren(el('b', null, `${last.doctor || 'Doctor'}, ${short(parse(last.date))}`), el('div', 'summary', typeof last.summary === 'string' ? last.summary : JSON.stringify(last.summary))) }
+    if (!next) { box.append(el('div', 'empty', 'No visit saved. Tell Claude when your next appointment is.')); return }
+    const d = parse(next.date), n = days(t, d), p = el('div', 'panel');
+    const when = n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`;
+    const st = next.time && slotOf(next.time);
+    p.append(el('div', 'name', `${next.doctor || 'Doctor'}${next.kind ? ' (' + next.kind + ')' : ''}`),
+      el('div', null, `${when}: ${long(d)}${st ? ' at ' + nice(st[1]) : ''}`));
+    if (next.place) p.append(el('div', 'meta', next.place));
+    if (next.reason) p.append(el('div', 'meta', 'Why: ' + next.reason));
+    p.append(el('b', null, 'My questions'));
+    const ol = el('ol', 'qs'); (next.questions || []).forEach((q, i) => {
+      const li = el('li', null, q + ' ');
+      if (db && canWrite) { const x = el('button', 'link', 'Remove'); x.setAttribute('aria-label', 'Remove question ' + (i + 1)); x.onclick = () => saveQuestions(next, (next.questions || []).filter((_, j) => j !== i)); li.append(x) }
+      ol.append(li);
+    });
+    if (!(next.questions || []).length) p.append(el('div', 'meta', 'No questions yet. Write down anything you want to ask.')); else p.append(ol);
+    if (db && canWrite) {
+      const f = el('form', 'row'); const i = el('input'); i.placeholder = 'Add a question'; i.maxLength = 160; i.setAttribute('aria-label', 'New question');
+      const b = el('button', 'small', 'Add'); b.type = 'submit'; f.append(i, b);
+      f.onsubmit = (e) => { e.preventDefault(); const q = i.value.trim(); if (q) saveQuestions(next, [...(next.questions || []), q]) };
+      p.append(f);
+    }
+    p.append(el('div', 'meta', 'Bring: this list printed (button at the top), your insurance card, glasses and hearing aids.'));
+    box.append(p);
+  }
+
+  function renderAll() {
+    const box = $('all'); box.replaceChildren();
+    const list = active().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    if (!list.length) { box.append(el('div', 'empty', 'Your medicines will show here.')); return }
+    for (const m of list) {
+      const s = supply(m), c = el('div', 'card'), w = el('div');
+      w.append(el('div', 'name', m.name));
+      const when = m.asNeeded ? 'only when needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ');
+      w.append(el('div', 'meta', [m.strength, m.dose, when, m.purpose ? 'for ' + m.purpose : ''].filter(Boolean).join(' · ')));
+      const info = s ? `About ${s.daysLeft} days left (until ${short(s.out)})` : 'Pills left: not counted';
+      const rl = m.refillsLeft != null ? ` · ${m.refillsLeft} refill${+m.refillsLeft === 1 ? '' : 's'} left` : '';
+      w.append(el('div', 'meta', info + rl));
+      c.append(w);
+      if (db && canWrite && !m.asNeeded) {
+        const b = el('button', 'small', 'Got a refill'); b.onclick = () => { openRefill = openRefill === m.id ? null : m.id; render() }; c.append(b);
+        if (openRefill === m.id) {
+          const f = el('form', 'row'); f.style.gridColumn = '1 / -1';
+          const i = el('input'); i.type = 'number'; i.min = '1'; i.max = '1000'; i.placeholder = 'How many pills?'; i.setAttribute('aria-label', 'Number of pills in the refill'); i.style.maxWidth = '220px';
+          const ok = el('button', 'take', 'Save'); ok.type = 'submit'; f.append(i, ok);
+          f.onsubmit = (e) => { e.preventDefault(); const n = num(i.value); if (n && n > 0) refill(m, n) };
+          c.append(f); setTimeout(() => i.focus(), 0);
+        }
+      }
+      if (s) { const bar = el('div', 'bar' + (s.state === 'out' ? ' bad' : s.state === 'now' ? ' warn' : '')); const i = el('i'); i.style.width = Math.min(100, s.daysLeft / 30 * 100) + '%'; bar.append(i); c.append(bar) }
+      box.append(c);
+    }
+  }
+
+  function renderContacts() {
+    const bits = [];
+    if (profile.allergies) bits.push('Allergies: ' + ([].concat(profile.allergies).join(', ') || 'none known'));
+    if (profile.pharmacy) bits.push('Pharmacy: ' + contact(profile.pharmacy));
+    if (profile.family) bits.push('Family: ' + contact(profile.family));
+    $('contacts').textContent = bits.join(' · ');
+  }
+
+  function renderPrint(t) {
+    const p = $('print'); p.replaceChildren();
+    p.append(el('h1', null, 'Medicine list' + (profile.name ? ': ' + profile.name : '')), el('p', null, 'Updated ' + t.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })));
+    if (profile.allergies) p.append(el('p', null, 'Allergies: ' + ([].concat(profile.allergies).join(', ') || 'None known')));
+    if (profile.conditions && profile.conditions.length) p.append(el('p', null, 'Health conditions: ' + [].concat(profile.conditions).join(', ')));
+    p.append(el('h3', null, 'Medicines I take'));
+    const tb = el('table'); const hr = el('tr'); ['Medicine', 'Strength', 'How much', 'When', 'For', 'Prescribed by'].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
+    for (const m of active().sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
+      const r = el('tr'); const when = m.asNeeded ? 'As needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ');
+      [m.name, m.strength, m.dose, when + (m.withFood === true ? ', with food' : ''), m.purpose, m.prescriber].forEach(v => r.append(el('td', null, v || ''))); tb.append(r);
+    }
+    p.append(tb);
+    const next = visits.filter(v => (v.status || 'upcoming') === 'upcoming' && parse(v.date) && parse(v.date) >= t).sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (next && (next.questions || []).length) {
+      p.append(el('h3', null, `Questions for ${next.doctor || 'the doctor'}`));
+      const ol = el('ol'); next.questions.forEach(q => { const li = el('li', null, q); li.append(el('div', 'q')); ol.append(li) }); p.append(ol);
+    }
+    p.append(el('h3', null, 'Contacts'));
+    (profile.doctors || []).forEach(d => p.append(el('p', null, 'Doctor: ' + contact(d))));
+    if (profile.pharmacy) p.append(el('p', null, 'Pharmacy: ' + contact(profile.pharmacy)));
+    if (profile.family) p.append(el('p', null, 'Family to call: ' + contact(profile.family)));
+  }
+
+  async function tick(k, on) {
+    const t = new Date(), next = { ...taken };
+    if (on) next[k] = `${pad(t.getHours())}:${pad(t.getMinutes())}`; else delete next[k];
+    taken = next; render();
+    try { await db.doc('taken/' + iso(today())).set(next); toast(on ? 'Marked taken' : 'Undone') } catch { toast('Could not save. Try again.') }
+  }
+  async function saveQuestions(v, qs) {
+    try { await db.doc('visits/' + v.id).update({ questions: qs, updated: new Date().toISOString() }); toast('Saved') } catch { toast('Could not save. Try again.') }
+  }
+  async function refill(m, n) {
+    const s = supply(m), t = iso(today());
+    const p = { supply: { onHand: Math.round(((s ? s.left : 0) + n) * 10) / 10, countedOn: t }, lastRefill: t, updated: new Date().toISOString() };
+    if (m.refillsLeft != null && num(m.refillsLeft) !== null) p.refillsLeft = Math.max(num(m.refillsLeft) - 1, 0);
+    openRefill = null;
+    try { await db.doc('meds/' + m.id).update(p); toast('Refill saved') } catch { toast('Could not save. Try again.') }
+  }
+
+  $('add').onsubmit = async (e) => {
+    e.preventDefault(); if (!db) return;
+    const name = $('a-name').value.trim(); if (!name) return;
+    const boxes = [...document.querySelectorAll('.times input:checked')].map(x => x.value);
+    const prn = boxes.includes('prn'), times = boxes.filter(x => x !== 'prn');
+    let id = slug(name), i = 2; const ids = new Set(meds.map(m => m.id)); while (ids.has(id)) id = slug(name) + '-' + i++;
+    const doc = { name, strength: $('a-str').value.trim(), dose: $('a-dose').value.trim(), times: prn ? [] : times, asNeeded: prn || !times.length,
+      purpose: $('a-for').value.trim(), withFood: null, status: 'active', supply: null, refillsLeft: null, updated: new Date().toISOString() };
+    try { await db.doc('meds/' + id).set(doc); $('add').reset(); toast('Medicine added') } catch { toast('Could not add. Try again.') }
+  };
+  $('bigger').onclick = () => { const on = document.documentElement.classList.toggle('bigger'); $('bigger').setAttribute('aria-pressed', String(on)); try { localStorage.setItem('mh-big', on ? '1' : '') } catch {} };
+  try { if (localStorage.getItem('mh-big')) { document.documentElement.classList.add('bigger'); $('bigger').setAttribute('aria-pressed', 'true') } } catch {}
+  $('print-btn').onclick = () => { renderPrint(today()); window.print() };
+
+  // A new day: re-render at midnight so ticks start fresh.
+  let shown = iso(today());
+  setInterval(() => { const d = iso(today()); if (d !== shown) { shown = d; taken = {}; listenTaken(); render() } }, 60000);
+  let unTaken = null;
+  function listenTaken() {
+    if (!db) return; if (unTaken) try { unTaken() } catch {}
+    takenDoc = 'taken/' + iso(today());
+    unTaken = db.doc(takenDoc).onSnapshot((s) => { taken = s.exists ? { ...s.data() } : {}; render() }, () => {});
+  }
+
+  render();
+  (async () => {
+    const api = window.claude && window.claude.use ? window.claude.use : null;
+    try { db = api ? await api('db') : null } catch { db = null }
+    if (!db) { status('Open this page in Claude to see your medicines.'); canWrite = false; render(); return }
+    try { const user = await api('user'); const c = await user?.can?.('data.write'); if (c === false) canWrite = false } catch {}
+    let loaded = false; const timer = setTimeout(() => { if (!loaded) status('Your list can’t be reached yet. It will appear when the connection comes back.') }, 10000);
+    db.collection('meds').onSnapshot((snap) => {
+      if (!snap.metadata.fromCache) { loaded = true; clearTimeout(timer); status('') }
+      meds = snap.docs.map(d => ({ id: d.id, ...d.data() })); render();
+    }, () => { clearTimeout(timer); status('The list stopped updating. Reload the page to reconnect.') });
+    db.collection('visits').onSnapshot((snap) => { visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); render() }, () => {});
+    db.doc('meta/profile').onSnapshot((s) => { profile = s.exists ? { ...s.data() } : {}; render() }, () => {});
+    listenTaken();
+  })();
+})();
+</script>

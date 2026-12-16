@@ -1,0 +1,28 @@
+{
+  "profile": {
+    "name": "Lakshmi",
+    "allergies": ["Penicillin"],
+    "conditions": ["High blood pressure", "Type 2 diabetes"],
+    "doctors": [{"name": "Dr. Patel", "kind": "family doctor", "phone": "555-201-3344"}],
+    "pharmacy": {"name": "CVS Main St", "phone": "555-201-9000"},
+    "family": {"name": "Ravi (son)", "phone": "555-310-7788"}
+  },
+  "meds": [
+    {"id": "metformin", "name": "Metformin", "strength": "500 mg", "dose": "1 tablet", "times": ["morning", "evening"],
+     "withFood": true, "purpose": "diabetes", "prescriber": "Dr. Patel", "refillsLeft": 2,
+     "supply": {"onHand": 60, "countedOn": "2026-11-20"}, "status": "active"},
+    {"id": "amlodipine", "name": "Amlodipine", "strength": "5 mg", "dose": "1 tablet", "times": ["morning"],
+     "purpose": "blood pressure", "prescriber": "Dr. Patel", "refillsLeft": 0,
+     "supply": {"onHand": 30, "countedOn": "2026-11-25"}, "status": "active"},
+    {"id": "atorvastatin", "name": "Atorvastatin", "strength": "10 mg", "dose": "1 tablet", "times": ["bedtime"],
+     "purpose": "cholesterol", "prescriber": "Dr. Patel", "refillsLeft": 3,
+     "supply": {"onHand": 90, "countedOn": "2026-12-01"}, "status": "active"},
+    {"id": "vitamin-d", "name": "Vitamin D3", "strength": "1000 IU", "dose": "1 capsule", "times": ["morning"], "status": "active"},
+    {"id": "tylenol", "name": "Tylenol", "strength": "500 mg", "dose": "1 tablet", "asNeeded": true, "purpose": "knee pain", "status": "active"}
+  ],
+  "visits": [
+    {"id": "patel-2026-12-22", "doctor": "Dr. Patel", "kind": "family doctor", "date": "2026-12-22", "time": "10:30",
+     "place": "Main St Clinic", "reason": "3-month check-up", "status": "upcoming",
+     "questions": ["My feet feel numb at night. Is that from the sugar?", "Can I stop the vitamin D?"]}
+  ]
+}
