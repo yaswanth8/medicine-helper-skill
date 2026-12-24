@@ -1,6 +1,6 @@
 # Medicine Helper: a Claude skill for parents and seniors
 
-Version 1.0.0 · [Changelog](CHANGELOG.md) · [Download](https://github.com/yaswanth8/medicine-helper-skill/raw/main/dist/medicine-helper.zip)
+Version 1.1.0 · [Changelog](CHANGELOG.md) · [Download](https://github.com/yaswanth8/medicine-helper-skill/raw/main/dist/medicine-helper.zip)
 
 A calm, plain-words helper for medicines and doctor visits. Send Claude a photo of each medicine bottle (or type them), and it keeps the list, says what to take now, tells you when to call for a refill, and gets you ready for the doctor. Made for older adults, and for the son or daughter who sets it up for them.
 
@@ -31,6 +31,9 @@ BEDTIME
 Doctor visit: Dr. Patel, Tue Dec 22 at 10:30 AM, in 6 days. 2 questions ready.
 ```
 
+- **Going on a trip**: how many pills to pack, and what to refill before you leave.
+- **Blood pressure and sugar readings**: say the number, it saves it, and makes one clear page for the doctor.
+- **How was my week?** Which pills were ticked and which were not, kindly.
 - **What to take now**, grouped by morning, midday, evening and bedtime, with what each one is for.
 - **Refill reminders** with who to call and the phone number, a week before the last pill (two weeks when the doctor has to approve a new prescription).
 - **Ready for the doctor**: your worries turned into a short question list, most important first, plus what to bring.

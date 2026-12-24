@@ -138,5 +138,39 @@ class Outputs(unittest.TestCase):
         self.assertNotIn("Tylenol", s)
 
 
+
+class TripsReadingsWeek(unittest.TestCase):
+    MEDS = [{"id": "a", "name": "A", "times": ["morning", "evening"], "supply": {"onHand": 40, "countedOn": "2026-12-16"}},
+            {"id": "w", "name": "W", "times": ["morning"], "every": "weekly", "weekday": "Mon"},
+            {"id": "p", "name": "P", "asNeeded": True}]
+
+    def go(self, *args, **data):
+        return run(write({"meds": self.MEDS, **data}), "--today", "2026-12-16", *args)
+
+    def test_pack(self):
+        r = json.loads(self.go("--pack", "14", "--leave", "2026-12-21"))["meds"]
+        self.assertEqual((r[0]["need"], r[0]["have"], r[0]["short"]), (34, 30, 4))  # 17 days x 2; 5 days used first
+        self.assertEqual((r[1]["need"], r[1]["short"]), (3, None))
+        self.assertIsNone(r[2]["need"])
+        self.assertIn("get 4 more before Mon Dec 21", self.go("--pack", "14", "--leave", "2026-12-21", "--md"))
+
+    def test_readings_are_not_judged(self):
+        rows = [{"date": "2026-12-10", "kind": "Blood pressure", "value": "130/80"}, {"date": "2026-12-12", "kind": "blood pressure", "value": "140/90"},
+                {"date": "2026-10-01", "kind": "blood pressure", "value": "200/120"}]
+        k = json.loads(self.go("--readings", readings=rows))["kinds"][0]
+        self.assertEqual((k["count"], k["average"], k["highest"]), (2, "135/85", "140/90"))
+        md = self.go("--readings", "--md", readings=rows).lower()
+        for word in ("normal", "danger", "too high", "good"):
+            self.assertNotIn(word, md)
+
+    def test_week(self):
+        taken = {"2026-12-14": {"a@08:00": "8:05", "w@08:00": "8:05"}, "2026-12-15": {"a@08:00": "x", "a@18:00": "x"}}
+        r = json.loads(self.go("--week", taken=taken))
+        self.assertEqual([(m["id"], m["ticked"], m["due"]) for m in r["meds"]], [("a", 3, 4), ("w", 1, 1)])
+        self.assertEqual(r["meds"][0]["notTicked"], ["Mon Dec 14, 6 PM"])
+        self.assertEqual(len(r["daysNotUsed"]), 5)
+        self.assertIn("Do not take extra", self.go("--week", "--md", taken=taken))
+
+
 if __name__ == "__main__":
     unittest.main()
