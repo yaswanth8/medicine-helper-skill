@@ -9,13 +9,19 @@ Usage:
     python3 meds.py data.json --counted ID --count N [--on DATE]   counted what is left in the bottle
     python3 meds.py data.json --sheet list.html [--visit ID]     printable one-page medicine list (+ visit questions)
     python3 meds.py data.json --ics medicines.ics [--days 60]    phone calendar: daily medicine alarms, refills, visits
+    python3 meds.py data.json --pack 14 [--leave DATE] [--spare 3] [--md]   pills to pack for a trip
+    python3 meds.py data.json --readings [--days 30] [--md]      home readings (blood pressure, sugar) for the doctor
+    python3 meds.py data.json --week [--md]                      last 7 days: doses ticked and not ticked
 
+"readings" is a list of {"date", "time", "kind": "blood pressure", "value": "128/82", "unit", "note"};
+"taken" is {"YYYY-MM-DD": {"medId@HH:MM": "time"}} (the dashboard's ticks).
 The script only does arithmetic and layout on what the user entered. It never suggests a medicine,
 a dose or a change; that is for the doctor or pharmacist.
 """
 import argparse
 import html
 import json
+import math
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -254,6 +260,104 @@ def refilled(data, mid, count, on, counted_only):
     return {"item": m, "supply": supply(m, on)}
 
 
+def pack(data, days, leave, spare):
+    """Pills for the trip plus spare days, against what will be left on the day they leave."""
+    out = []
+    for m in active(data.get("meds", [])):
+        pd = per_day(m)
+        if not pd:
+            out.append({"id": m.get("id"), "name": m.get("name"), "need": None, "have": None, "short": None})
+            continue
+        units = num(m.get("units"), 1.0) or 1.0
+        need = math.ceil(pd * (days + spare) / units - 1e-9) * units  # whole doses
+        s = supply(m, leave)
+        have = s["left"] if s else None
+        out.append({"id": m.get("id"), "name": m.get("name"), "strength": m.get("strength"), "need": round(need, 1), "have": have,
+                    "short": None if have is None else max(round(need - have, 1), 0), "noRefills": no_refills(m)})
+    return {"days": days, "spare": spare, "leave": leave.isoformat(), "meds": out}
+
+
+def pack_md(r):
+    leave = parse_date(r["leave"])
+    out = [f"Packing for {r['days']} days, leaving {long(leave)} (with {r['spare']} spare days)", ""]
+    for m in r["meds"]:
+        name = " ".join(x for x in (m["name"], m.get("strength")) if x)
+        if m["need"] is None:
+            out.append(f"  [ ] {name}: only when needed. Bring what you usually keep.")
+            continue
+        line = f"  [ ] {name}: pack {m['need']:g}"
+        if m["have"] is None:
+            line += ". Count the bottle to be sure you have enough."
+        elif m["short"]:
+            line += f". You will have {m['have']:g}, so get {m['short']:g} more before {long(leave)}. " + \
+                ("No refills left: call the doctor's office now." if m["noRefills"] else "Call the pharmacy now and say you are travelling.")
+        out.append(line)
+    return "\n".join(out + ["", "Keep medicines in your hand bag, in their labelled bottles, with your printed list."]) + "\n"
+
+
+def readings(data, today, days):
+    """Grouped and averaged only. What a number means is for the doctor."""
+    start, kinds = today - timedelta(days=days), {}
+    for x in data.get("readings") or []:
+        when = parse_date(x.get("date"))
+        if when and start < when <= today:
+            kinds.setdefault(str(x.get("kind") or "reading").lower(), []).append(x)
+    out = []
+    for kind, rows in sorted(kinds.items()):
+        rows.sort(key=lambda x: (str(x.get("date")), str(x.get("time") or "")))
+        parts = [[num(p) for p in str(x.get("value", "")).split("/")] for x in rows]
+        good = [p for p in parts if p and None not in p and len(p) == len(parts[0])]
+        cols = list(zip(*good))
+        show = lambda f: "/".join(f"{f(c):g}" for c in cols) if cols else None
+        out.append({"kind": kind, "unit": next((x["unit"] for x in rows if x.get("unit")), ""), "count": len(rows),
+                    "average": show(lambda c: round(sum(c) / len(c))), "lowest": show(min), "highest": show(max), "rows": rows})
+    return {"days": days, "kinds": out}
+
+
+def readings_md(r):
+    if not r["kinds"]:
+        return f"No readings saved in the last {r['days']} days.\n"
+    out = [f"Home readings, last {r['days']} days", ""]
+    for k in r["kinds"]:
+        out += [f"{k['kind'].upper()}{' (' + k['unit'] + ')' if k['unit'] else ''}: {k['count']} readings"
+                + (f", average {k['average']}, lowest {k['lowest']}, highest {k['highest']}" if k["average"] else "")]
+        out += [f"  {long(parse_date(x['date']))}{' ' + str(x['time']) if x.get('time') else ''}: {x.get('value')}"
+                + (f" ({x['note']})" if x.get("note") else "") for x in k["rows"]] + [""]
+    return "\n".join(out + ["Show this to the doctor. They will say what the numbers mean for you."]) + "\n"
+
+
+def week(data, today):
+    """Ticks for the 7 days before today. A dose with no tick may still have been taken."""
+    taken, meds = data.get("taken") or {}, []
+    days = [today - timedelta(days=i) for i in range(7, 0, -1)]
+    used = [x for x in days if taken.get(x.isoformat())]
+    for m in active(data.get("meds", [])):
+        every = str(m.get("every") or "daily").lower()
+        if m.get("asNeeded") or every in ("every other day", "alternate days"):
+            continue  # which days were due isn't known
+        if every == "weekly" and not m.get("weekday"):
+            continue
+        times = [slot_of(t)[1] for t in m.get("times") or [] if slot_of(t)]
+        since = parse_date(m.get("startedOn"))
+        due = [(x, t) for x in used for t in times if (not since or x >= since)
+               and (every != "weekly" or str(m["weekday"])[:3].lower() == f"{x:%a}".lower())]
+        missed = [f"{long(x)}, {nice_time(t)}" for x, t in due if f"{m.get('id')}@{t}" not in taken[x.isoformat()]]
+        if due:
+            meds.append({"id": m.get("id"), "name": m.get("name"), "due": len(due), "ticked": len(due) - len(missed), "notTicked": missed})
+    return {"daysTicked": len(used), "daysNotUsed": [x.isoformat() for x in days if x not in used], "meds": meds}
+
+
+def week_md(r):
+    if not r["daysTicked"]:
+        return "No pills were ticked in the last 7 days, so there is nothing to add up yet.\n"
+    out = ["Your last 7 days", ""]
+    for m in r["meds"]:
+        out.append(f"  {m['name']}: {m['ticked']} of {m['due']} ticked" + (f". Not ticked: {'; '.join(m['notTicked'])}" if m["notTicked"] else ""))
+    if r["daysNotUsed"]:
+        out += ["", f"Days with no ticks at all (not counted): {', '.join(long(parse_date(x)) for x in r['daysNotUsed'])}."]
+    return "\n".join(out + ["", "Not ticked may only mean you forgot to tap. Do not take extra to catch up."]) + "\n"
+
+
 CSS = """
 @page { size: letter; margin: 0.5in }
 body { font-family: Arial, Helvetica, sans-serif; font-size: 15pt; color: #000; margin: 0 }
@@ -381,7 +485,12 @@ def main(argv=None):
     ap.add_argument("--sheet")
     ap.add_argument("--visit")
     ap.add_argument("--ics")
-    ap.add_argument("--days", type=int, default=60)
+    ap.add_argument("--days", type=int)
+    ap.add_argument("--pack", type=int, metavar="DAYS")
+    ap.add_argument("--leave")
+    ap.add_argument("--spare", type=int, default=3)
+    ap.add_argument("--readings", action="store_true")
+    ap.add_argument("--week", action="store_true")
     a = ap.parse_args(argv)
     with open(a.file, encoding="utf-8") as f:
         data = json.load(f)
@@ -394,6 +503,14 @@ def main(argv=None):
         on = parse_date(a.on) if a.on else today
         print(json.dumps(refilled(data, a.refilled or a.counted, a.count, on, bool(a.counted)), indent=2))
         return 0
+    if a.pack or a.readings or a.week:
+        leave = parse_date(a.leave) if a.leave else today
+        if not leave:
+            sys.exit("--leave must be YYYY-MM-DD")
+        r, show = (pack(data, a.pack, leave, a.spare), pack_md) if a.pack else \
+            (readings(data, today, a.days or 30), readings_md) if a.readings else (week(data, today), week_md)
+        print(show(r) if a.md else json.dumps(r, indent=2))
+        return 0
     if a.sheet:
         with open(a.sheet, "w", encoding="utf-8") as f:
             f.write(sheet(data, today, a.visit))
@@ -401,7 +518,7 @@ def main(argv=None):
         return 0
     if a.ics:
         with open(a.ics, "w", encoding="utf-8", newline="") as f:
-            f.write(ics(data, today, a.days))
+            f.write(ics(data, today, a.days or 60))
         print(f"wrote {a.ics}")
         return 0
     r = overview(data, today)

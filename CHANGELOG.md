@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (2026-12-24)
+- **Packing for a trip**: `meds.py --pack 14 --leave DATE` counts the pills to bring with spare days, and says what to refill before leaving.
+- **Home readings**: save blood pressure or sugar readings and show the doctor one clear page. It never says whether a number is good or bad.
+- **Your week**: `--week` shows which pills were ticked and which were not, without blame.
+- 3 new tests, 1 new eval.
+
 ## 1.0.0 (2026-12-16)
 - `/medicine-helper` for older adults and the family who help them: send photos of the bottles or type the medicines, and it keeps one simple list (name, strength, how much, when, what for, who prescribed).
 - **Today's pills** by morning, midday, evening and bedtime, with big **Taken** buttons on the dashboard.
