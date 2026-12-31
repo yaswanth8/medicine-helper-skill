@@ -13,6 +13,12 @@ Usage:
     python3 meds.py data.json --readings [--days 30] [--md]      home readings (blood pressure, sugar) for the doctor
     python3 meds.py data.json --week [--md]                      last 7 days: doses ticked and not ticked
 
+    python3 meds.py data.json --one-call [--md]                  everything to refill soon, as one pharmacy call and one doctor call
+    python3 meds.py data.json --changes [--days 90] [--md]       new, stopped and changed medicines, for the next doctor
+
+A medicine is never assumed to be daily: "every" is daily, weekly (with "weekday": "Mon" or ["Mon", "Thu"]),
+"every other day" or "every N days" (with "startedOn"). Anything unclear is listed under "unclear", not under today.
+"changes" on a medicine: [{"date", "from": "5 mg", "to": "10 mg"}].
 "readings" is a list of {"date", "time", "kind": "blood pressure", "value": "128/82", "unit", "note"};
 "taken" is {"YYYY-MM-DD": {"medId@HH:MM": "time"}} (the dashboard's ticks).
 The script only does arithmetic and layout on what the user entered. It never suggests a medicine,
@@ -53,6 +59,9 @@ def slot_of(t):
     """'morning' / '8am' / '20:30' -> (slot key, 'HH:MM')."""
     s = str(t or "").strip().lower()
     s = SLOT_ALIASES.get(s, s)
+    if not re.search(r"\d", s):  # "before breakfast", "with dinner": one clear time of day in the words
+        said = {SLOT_ALIASES.get(w, w) for w in re.findall(r"[a-z]+", s) if len(w) > 3 or w == "bed"} & {k for k, _, _ in SLOTS}
+        s = said.pop() if len(said) == 1 else s
     for key, _, default in SLOTS:
         if s == key:
             return key, default
@@ -79,6 +88,40 @@ def long(d):
     return f"{d:%a} {d:%b} {d.day}"
 
 
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def rhythm(m):
+    """How often: ("daily", 1) | ("days", N, start or None) | ("week", {0..6}) | ("ask", why). Never assumes daily."""
+    every = re.sub(r"\s+", " ", str(m.get("every") or "daily").strip().lower())
+    wd = m.get("weekday")
+    names = [str(x) for x in wd] if isinstance(wd, list) else re.findall(r"[A-Za-z]+", str(wd or ""))
+    on = {DAYS.index(x[:3].lower()) for x in names if x[:3].lower() in DAYS}
+    if every in ("daily", "every day", "day", "once a day"):
+        return ("week", on) if on and wd else ("daily", 1)
+    if on:
+        return "week", on
+    if every in ("weekly", "every week", "once a week") or "week" in every:
+        return "ask", "which day of the week"
+    n = 2 if every in ("every other day", "alternate days", "every second day") else \
+        int(re.fullmatch(r"every (\d+) days?", every)[1]) if re.fullmatch(r"every (\d+) days?", every) else None
+    if n:
+        return "days", n, parse_date(m.get("startedOn"))
+    return "ask", f"how often (\"{m.get('every')}\")"
+
+
+def due_on(m, day):
+    """True, False, or None when it can't be known from what was saved."""
+    r = rhythm(m)
+    if r[0] == "daily":
+        return True
+    if r[0] == "week":
+        return day.weekday() in r[1]
+    if r[0] == "days" and r[2]:
+        return (day - r[2]).days >= 0 and (day - r[2]).days % r[1] == 0
+    return None
+
+
 def active(meds):
     return [m for m in meds if (m.get("status") or "active") == "active"]
 
@@ -93,9 +136,10 @@ def per_day(m):
     if not times:
         return None
     units = num(m.get("units"), 1.0) or 1.0
-    every = str(m.get("every") or "daily").lower()
-    days = 7 if every == "weekly" else 2 if every in ("every other day", "alternate days") else 1
-    return len(times) * units / days
+    r = rhythm(m)
+    share = {"daily": 1, "week": len(r[1]) / 7 if r[0] == "week" else 1, "days": 1 / r[1] if r[0] == "days" else 1,
+             "ask": 1 / 7 if "week" in str(m.get("every")).lower() else None}[r[0]]
+    return len(times) * units * share if share else None
 
 
 def no_refills(m):
@@ -119,8 +163,13 @@ def supply(m, today):
             "refillBy": (out - timedelta(days=lead)).isoformat(), "lead": lead}
 
 
+FAMILY = {"vitamin", "insulin", "calcium", "potassium", "sodium", "magnesium", "iron", "ferrous", "folic", "fish", "omega", "eye", "nasal", "low"}
+
+
 def norm(name):
-    return re.sub(r"[^a-z0-9]", "", str(name or "").lower().split(" ")[0])
+    """First word of the name, or the first two where the first is only a family ("Vitamin D", "Insulin lispro")."""
+    w = re.findall(r"[a-z0-9]+", str(name or "").lower())
+    return " ".join(w[:2]) if w and w[0] in FAMILY else (w[0] if w else "")
 
 
 def overview(data, today):
@@ -128,13 +177,18 @@ def overview(data, today):
     act = active(meds)
 
     schedule = {k: [] for k, _, _ in SLOTS}
-    as_needed = []
+    as_needed, unclear = [], []
     for m in act:
         if m.get("asNeeded"):
             as_needed.append({"id": m.get("id"), "name": m.get("name"), "dose": m.get("dose"), "notes": m.get("notes", "")})
             continue
-        every = str(m.get("every") or "daily").lower()
-        if every == "weekly" and m.get("weekday") and str(m["weekday"])[:3].lower() != f"{today:%a}".lower():
+        bad = [str(t) for t in m.get("times") or [] if not slot_of(t)]
+        is_due = due_on(m, today)
+        if is_due is None or bad or not m.get("times"):
+            r = rhythm(m)
+            why = r[1] if r[0] == "ask" else "which day it was started" if is_due is None else "what time of day" + (f" (\"{', '.join(bad)}\")" if bad else "")
+            unclear.append({"id": m.get("id"), "name": m.get("name"), "ask": why})
+        if not is_due:
             continue
         for t in m.get("times") or []:
             st = slot_of(t)
@@ -198,7 +252,7 @@ def overview(data, today):
     if missing:
         warnings.append("What is each of these for? " + ", ".join(missing) + ". Ask at the next visit or pharmacy call.")
 
-    return {"today": today.isoformat(), "slots": slots, "asNeeded": as_needed, "refills": refills,
+    return {"today": today.isoformat(), "unclear": unclear, "slots": slots, "asNeeded": as_needed, "refills": refills,
             "visits": upcoming, "needsSummary": needs_summary, "warnings": warnings, "remind": remind,
             "counts": {"active": len(act), "stopped": len(meds) - len(act)}}
 
@@ -229,6 +283,9 @@ def md(r, profile):
                 extra.append(f"for {m['purpose']}")
             out.append(f"  [ ] {' '.join(bits)}  ({', '.join(extra)})")
         out.append("")
+    if r["unclear"]:
+        out.append("NOT SURE, check the label before taking:")
+        out += [f"  {m['name']}: {m['ask']}?" for m in r["unclear"]] + [""]
     if r["asNeeded"]:
         out.append("ONLY WHEN NEEDED: " + "; ".join(f"{m['name']}" + (f" ({m['dose']})" if m.get("dose") else "") for m in r["asNeeded"]))
         out.append("")
@@ -295,6 +352,54 @@ def pack_md(r):
     return "\n".join(out + ["", "Keep medicines in your hand bag, in their labelled bottles, with your printed list."]) + "\n"
 
 
+def one_call(data, today, ahead=14):
+    """Everything to refill in the next two weeks, sorted into one pharmacy call and one doctor call."""
+    p = data.get("profile") or {}
+    rows = [r for r in overview(data, today)["refills"] if r["state"] != "ok" or r["daysLeft"] <= r["lead"] + ahead]
+    strength = {m.get("id"): m.get("strength") for m in data.get("meds", [])}
+    calls = []
+    for who in ("pharmacy", "doctor"):
+        items = [{"id": r["id"], "name": " ".join(x for x in (r["name"], strength.get(r["id"])) if x), "daysLeft": r["daysLeft"]} for r in rows if r["call"] == who]
+        if items:
+            c = p.get("pharmacy") or {} if who == "pharmacy" else next((x for x in p.get("doctors") or [] if isinstance(x, dict)), {})
+            calls.append({"call": who, "name": c.get("name"), "phone": c.get("phone"), "items": items, "today": any(i["daysLeft"] <= 7 for i in items)})
+    return {"calls": calls}
+
+
+def one_call_md(r):
+    if not r["calls"]:
+        return "Nothing to refill in the next two weeks.\n"
+    out = []
+    for c in r["calls"]:
+        who = c["name"] or ("the pharmacy" if c["call"] == "pharmacy" else "the doctor's office")
+        out += [f"Call {who}{' at ' + c['phone'] if c['phone'] else ''}" + (" today." if c["today"] else " this week."),
+                'Say: "I would like to ' + ("refill" if c["call"] == "pharmacy" else "get new prescriptions for") + " these, and pick them up together if you can.\""]
+        out += [f"  [ ] {i['name']} (about {i['daysLeft']} days left)" for i in c["items"]] + [""]
+    return "\n".join(out + ["If the pharmacy says it is too early for one, ask which day they can fill it."]) + "\n"
+
+
+def changes(data, today, days):
+    """What is new, stopped or changed since a date, for the next doctor. Only what was saved."""
+    since = today - timedelta(days=days)
+    hit = lambda s: parse_date(s) and since < parse_date(s) <= today
+    meds, name = data.get("meds", []), lambda m: " ".join(x for x in (m.get("name"), m.get("strength")) if x)
+    return {"since": since.isoformat(),
+            "started": [{"name": name(m), "on": m["startedOn"], "by": m.get("prescriber")} for m in active(meds) if hit(m.get("startedOn"))],
+            "stopped": [{"name": name(m), "on": m["stoppedOn"]} for m in meds if (m.get("status") == "stopped") and hit(m.get("stoppedOn"))],
+            "changed": [{"name": m.get("name"), "on": c.get("date"), "from": c.get("from"), "to": c.get("to")}
+                        for m in meds for c in m.get("changes") or [] if hit(c.get("date"))]}
+
+
+def changes_md(r):
+    out = [f"Medicine changes since {long(parse_date(r['since']))}", ""]
+    out += [f"  NEW: {x['name']}, {long(parse_date(x['on']))}" + (f", from {x['by']}" if x["by"] else "") for x in r["started"]]
+    out += [f"  STOPPED: {x['name']}, {long(parse_date(x['on']))}" for x in r["stopped"]]
+    out += [f"  CHANGED: {x['name']}, from {x['from']} to {x['to']}, {long(parse_date(x['on']))}" for x in r["changed"]]
+    if len(out) == 2:
+        out.append("  No changes saved.")
+    return "\n".join(out + ["", "Show this to every doctor, so they all work from the same list."]) + "\n"
+
+
 def readings(data, today, days):
     """Grouped and averaged only. What a number means is for the doctor."""
     start, kinds = today - timedelta(days=days), {}
@@ -332,15 +437,11 @@ def week(data, today):
     days = [today - timedelta(days=i) for i in range(7, 0, -1)]
     used = [x for x in days if taken.get(x.isoformat())]
     for m in active(data.get("meds", [])):
-        every = str(m.get("every") or "daily").lower()
-        if m.get("asNeeded") or every in ("every other day", "alternate days"):
+        if m.get("asNeeded") or due_on(m, today) is None:
             continue  # which days were due isn't known
-        if every == "weekly" and not m.get("weekday"):
-            continue
         times = [slot_of(t)[1] for t in m.get("times") or [] if slot_of(t)]
         since = parse_date(m.get("startedOn"))
-        due = [(x, t) for x in used for t in times if (not since or x >= since)
-               and (every != "weekly" or str(m["weekday"])[:3].lower() == f"{x:%a}".lower())]
+        due = [(x, t) for x in used for t in times if (not since or x >= since) and due_on(m, x)]
         missed = [f"{long(x)}, {nice_time(t)}" for x, t in due if f"{m.get('id')}@{t}" not in taken[x.isoformat()]]
         if due:
             meds.append({"id": m.get("id"), "name": m.get("name"), "due": len(due), "ticked": len(due) - len(missed), "notTicked": missed})
@@ -375,8 +476,11 @@ def sheet(data, today, visit_id=None):
     rows = []
     for m in sorted(act, key=lambda x: str(x.get("name", "")).lower()):
         when = "As needed" if m.get("asNeeded") else ", ".join(nice_time(slot_of(t)[1]) for t in m.get("times") or [] if slot_of(t))
-        if str(m.get("every") or "").lower() == "weekly":
-            when += f" (weekly{', ' + str(m.get('weekday')) if m.get('weekday') else ''})"
+        rh = rhythm(m)
+        if rh[0] == "week":
+            when += " (" + ", ".join(DAYS[i].capitalize() for i in sorted(rh[1])) + " only)"
+        elif rh[0] != "daily" and not m.get("asNeeded"):
+            when += f" ({m.get('every')})"
         food = {True: "with food", False: "empty stomach"}.get(m.get("withFood"), "")
         rows.append(f"<tr><td class=big>{e(str(m.get('name', '')))}</td><td>{e(str(m.get('strength') or ''))}</td>"
                     f"<td>{e(str(m.get('dose') or ''))}</td><td>{e(when)}</td><td>{e(str(m.get('purpose') or ''))}</td>"
@@ -441,17 +545,20 @@ def ics(data, today, days):
     for m in active(data.get("meds", [])):
         if m.get("asNeeded"):
             continue
+        rh = rhythm(m)
+        first = next((today + timedelta(days=i) for i in range(60) if due_on(m, today + timedelta(days=i))), None)
+        if not first:
+            continue  # no alarm until we know which days: a wrong daily alarm could mean an overdose
+        rule = "FREQ=DAILY" if rh[0] == "daily" else f"FREQ=DAILY;INTERVAL={rh[1]}" if rh[0] == "days" else \
+            "FREQ=WEEKLY;BYDAY=" + ",".join(DAYS[i][:2].upper() for i in sorted(rh[1]))
         for t in m.get("times") or []:
             st = slot_of(t)
             if st:
-                by_time.setdefault((st[1], str(m.get("every") or "daily").lower(), str(m.get("weekday") or "")[:2].upper()), []).append(
-                    " ".join(x for x in (m.get("name"), m.get("dose")) if x))
-    for (hhmm, every, wd), names in sorted(by_time.items()):
+                by_time.setdefault((st[1], rule, first), []).append(" ".join(x for x in (m.get("name"), m.get("dose")) if x))
+    for (hhmm, rule, first), names in sorted(by_time.items()):
         h, mi = map(int, hhmm.split(":"))
-        start = datetime(today.year, today.month, today.day, h, mi)
-        rule = f"FREQ=WEEKLY;BYDAY={wd}" if every == "weekly" and wd else "FREQ=WEEKLY" if every == "weekly" else \
-               "FREQ=DAILY;INTERVAL=2" if every in ("every other day", "alternate days") else "FREQ=DAILY"
-        add(f"med-{hhmm.replace(':', '')}-{every[:3]}{wd}", start, "Medicines: " + ", ".join(sorted(names)),
+        start = datetime(first.year, first.month, first.day, h, mi)
+        add(f"med-{hhmm.replace(':', '')}-{re.sub('[^A-Z0-9]', '', rule.replace('FREQ', ''))}-{first:%d}", start, "Medicines: " + ", ".join(sorted(names)),
             "Mark them taken on your Medicine Helper page.", rule)
     for s in r["refills"]:
         d = max(parse_date(s["refillBy"]), today)
@@ -491,6 +598,8 @@ def main(argv=None):
     ap.add_argument("--spare", type=int, default=3)
     ap.add_argument("--readings", action="store_true")
     ap.add_argument("--week", action="store_true")
+    ap.add_argument("--one-call", action="store_true")
+    ap.add_argument("--changes", action="store_true")
     a = ap.parse_args(argv)
     with open(a.file, encoding="utf-8") as f:
         data = json.load(f)
@@ -502,6 +611,10 @@ def main(argv=None):
             sys.exit("--count N is required")
         on = parse_date(a.on) if a.on else today
         print(json.dumps(refilled(data, a.refilled or a.counted, a.count, on, bool(a.counted)), indent=2))
+        return 0
+    if a.one_call or a.changes:
+        r, show = (one_call(data, today), one_call_md) if a.one_call else (changes(data, today, a.days or 90), changes_md)
+        print(show(r) if a.md else json.dumps(r, indent=2))
         return 0
     if a.pack or a.readings or a.week:
         leave = parse_date(a.leave) if a.leave else today

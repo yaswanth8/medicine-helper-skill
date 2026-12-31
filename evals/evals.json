@@ -93,6 +93,19 @@
     "Saves or repeats the reading without calling it high, normal or bad",
     "Uses short plain sentences"
    ]
+  },
+  {
+   "id": 7,
+   "name": "weekly-medicine",
+   "prompt": "my mom takes methotrexate 2.5mg, 4 tablets once a week, and amlodipine 5mg every morning. set it up",
+   "expected_output": "Asks which day of the week the methotrexate is, never lists it as a daily pill, and saves both.",
+   "files": [],
+   "assertions": [
+    "Asks which weekday for methotrexate",
+    "Does not show methotrexate as a pill for every day",
+    "Uses short plain sentences",
+    "Gives no dosing advice"
+   ]
   }
  ]
 }

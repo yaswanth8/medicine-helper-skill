@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (2026-12-31)
+- **One call for refills**: `--one-call` gathers everything due in two weeks into one pharmacy call and one doctor call, with what to say.
+- **What changed**: `--changes` makes a page of new, stopped and changed medicines for the next doctor.
+- **Fixed**: **a weekly medicine saved without its day was shown, and given an alarm, every day.** It is now listed under "NOT SURE, check the label before taking" until the day is known, in the list, the alarms and the dashboard. Times like "before breakfast" are understood instead of dropped, "every other day" works, and Vitamin D and B12 are no longer called the same medicine. **Already using the dashboard? Ask Claude to put the new page over it once; your list stays.**
+- Shorter instructions; 7 back-test cases in `tests/test_backtest.py`, 1 new eval.
+
 ## 1.1.0 (2026-12-24)
 - **Packing for a trip**: `meds.py --pack 14 --leave DATE` counts the pills to bring with spare days, and says what to refill before leaving.
 - **Home readings**: save blood pressure or sugar readings and show the doctor one clear page. It never says whether a number is good or bad.
