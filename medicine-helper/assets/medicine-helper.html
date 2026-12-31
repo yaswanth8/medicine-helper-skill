@@ -168,8 +168,30 @@ label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2600) }
   function status(msg) { $('status').textContent = msg; $('status').hidden = !msg }
 
+  const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  // How often, same rule as scripts/meds.py. Never assumes daily: an unclear medicine is shown as a question.
+  function rhythm(m) {
+    const every = String(m.every || 'daily').trim().toLowerCase().replace(/\s+/g, ' ');
+    const on = (Array.isArray(m.weekday) ? m.weekday : String(m.weekday || '').split(/[^A-Za-z]+/)).map(x => DOW.indexOf(String(x).slice(0, 3).toLowerCase())).filter(i => i >= 0);
+    if (on.length) return { k: 'week', on };
+    if (['daily', 'every day', 'day', 'once a day'].includes(every)) return { k: 'daily' };
+    if (every.includes('week')) return { k: 'ask', why: 'Which day of the week?' };
+    const n = ['every other day', 'alternate days', 'every second day'].includes(every) ? 2 : +(/^every (\d+) days?$/.exec(every) || [])[1];
+    return n ? { k: 'days', n, start: parse(m.startedOn) } : { k: 'ask', why: 'How often?' };
+  }
+  function dueOn(m, day) {
+    const r = rhythm(m);
+    if (r.k === 'daily') return true;
+    if (r.k === 'week') return r.on.includes(day.getDay());
+    if (r.k === 'days' && r.start) { const n = days(r.start, day); return n >= 0 && n % r.n === 0 }
+    return null;
+  }
+  const often = (m) => { const r = rhythm(m); return m.asNeeded || r.k === 'daily' ? '' : r.k === 'week' ? ' (' + r.on.map(i => DOW[i][0].toUpperCase() + DOW[i].slice(1)).join(', ') + ' only)' : ` (${m.every})` };
+
   function slotOf(t) {
     let s = String(t || '').trim().toLowerCase(); s = ALIAS[s] || s;
+    const said = SLOTS.map(x => x[0]).concat(Object.keys(ALIAS).filter(a => a.length > 3 || a === 'bed')).filter(w => s.split(/[^a-z]+/).includes(w)).map(w => ALIAS[w] || w);
+    if (said.length && new Set(said).size === 1 && !/\d/.test(s)) s = said[0];
     const hit = SLOTS.find(x => x[0] === s); if (hit) return [hit[0], hit[2]];
     const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(s); if (!m) return null;
     let h = +m[1]; const mi = +(m[2] || 0);
@@ -180,8 +202,8 @@ label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
   function perDay(m) {
     if (m.asNeeded) return null; if (num(m.perDay)) return num(m.perDay);
     const n = (m.times || []).filter(slotOf).length; if (!n) return null;
-    const e = String(m.every || 'daily').toLowerCase();
-    return n * (num(m.units) || 1) / (e === 'weekly' ? 7 : e === 'every other day' ? 2 : 1);
+    const r = rhythm(m), share = r.k === 'daily' ? 1 : r.k === 'week' ? r.on.length / 7 : r.k === 'days' ? 1 / r.n : String(m.every).toLowerCase() === 'weekly' ? 1 / 7 : null;
+    return share ? n * (num(m.units) || 1) * share : null;
   }
   const noRefills = (m) => m.refillsLeft != null && num(m.refillsLeft) !== null && num(m.refillsLeft) <= 0;
   function supply(m) {
@@ -234,11 +256,14 @@ label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
 
   function renderSlots(t) {
     const box = $('slots'); box.replaceChildren();
-    const wd = t.toLocaleDateString('en-US', { weekday: 'short' }).toLowerCase();
     const by = {}; SLOTS.forEach(s => by[s[0]] = []);
     for (const m of active()) {
       if (m.asNeeded) continue;
-      if (String(m.every || '').toLowerCase() === 'weekly' && m.weekday && String(m.weekday).slice(0, 3).toLowerCase() !== wd) continue;
+      const due = dueOn(m, t), r = rhythm(m), noTime = !(m.times || []).length || (m.times || []).some(x => !slotOf(x));
+      if (due === null || noTime) {
+        const a = el('div', 'alert'); a.append(el('b', null, `${m.name}: check the label before taking.`), el('span', null, (r.why || (due === null ? 'Which day was it started?' : 'What time of day?')) + ' Tell Claude and it will show here.')); box.append(a);
+      }
+      if (!due) continue;
       for (const time of m.times || []) { const s = slotOf(time); if (s) by[s[0]].push({ m, time: s[1] }) }
     }
     let any = false;
@@ -308,7 +333,7 @@ label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
     for (const m of list) {
       const s = supply(m), c = el('div', 'card'), w = el('div');
       w.append(el('div', 'name', m.name));
-      const when = m.asNeeded ? 'only when needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ');
+      const when = (m.asNeeded ? 'only when needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ')) + often(m);
       w.append(el('div', 'meta', [m.strength, m.dose, when, m.purpose ? 'for ' + m.purpose : ''].filter(Boolean).join(' · ')));
       const info = s ? `About ${s.daysLeft} days left (until ${short(s.out)})` : 'Pills left: not counted';
       const rl = m.refillsLeft != null ? ` · ${m.refillsLeft} refill${+m.refillsLeft === 1 ? '' : 's'} left` : '';
@@ -345,7 +370,7 @@ label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted) }
     p.append(el('h3', null, 'Medicines I take'));
     const tb = el('table'); const hr = el('tr'); ['Medicine', 'Strength', 'How much', 'When', 'For', 'Prescribed by'].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
     for (const m of active().sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
-      const r = el('tr'); const when = m.asNeeded ? 'As needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ');
+      const r = el('tr'); const when = (m.asNeeded ? 'As needed' : (m.times || []).map(slotOf).filter(Boolean).map(x => nice(x[1])).join(', ')) + often(m);
       [m.name, m.strength, m.dose, when + (m.withFood === true ? ', with food' : ''), m.purpose, m.prescriber].forEach(v => r.append(el('td', null, v || ''))); tb.append(r);
     }
     p.append(tb);
